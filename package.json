@@ -1,0 +1,15 @@
+{
+  "name": "komvida-b2b-oauth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.6.0"
+  },
+  "scripts": {
+    "start": "node --env-file=.env server.js"
+  },
+  "dependencies": {
+    "cloudflared": "^0.7.1"
+  }
+}
