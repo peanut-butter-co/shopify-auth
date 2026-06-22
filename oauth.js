@@ -242,11 +242,28 @@ async function handleInstall(req, res, query) {
 
 async function handleCallback(req, res, query) {
   const shop = (query.shop || "").toLowerCase();
+
+  // A custom-distribution install (install_custom_app) can ping the callback without a `code`
+  // (e.g. a post-install load) before the real OAuth redirect arrives. Don't treat that as an
+  // error — show a "waiting" page and keep the server alive for the redirect that carries the code.
+  if (!query.code) {
+    return send(res, 200, `<!doctype html><meta charset="utf-8"><title>Waiting…</title>
+<body style="font:14px system-ui;padding:2rem">
+  <h1>Waiting for the OAuth redirect…</h1>
+  <p>Received params: <code>${htmlEscape(Object.keys(query).join(", ") || "none")}</code></p>
+  <p>This hit carried no <code>code</code>. Leave this tab open — Shopify should redirect again with the authorization code.</p>
+</body>`);
+  }
+
   if (!SHOP_REGEX.test(shop)) return sendError(res, 400, "Invalid shop parameter");
 
+  // CSRF state is only enforced for the STANDARD flow that we initiated via `/?shop=…` (which set the
+  // cookie). A custom-distribution install is initiated by Shopify's install_custom_app link, so no
+  // state round-trips — there's no cookie, and we fall back to HMAC (below) as the authenticity proof
+  // (the shopauth approach). When a cookie IS present we still verify it.
   const cookies = parseCookies(req.headers.cookie);
   const cookieState = cookies[STATE_COOKIE];
-  if (!cookieState || !query.state || !timingSafeStringEq(cookieState, query.state)) {
+  if (cookieState && (!query.state || !timingSafeStringEq(cookieState, query.state))) {
     return sendError(res, 400, "State mismatch — possible CSRF, refusing.");
   }
 
@@ -254,11 +271,10 @@ async function handleCallback(req, res, query) {
     return sendError(res, 400, "HMAC validation failed.");
   }
 
-  if (!checkTimestamp(query.timestamp)) {
+  // Freshness check only when Shopify sent a timestamp (HMAC already covers its integrity).
+  if (query.timestamp && !checkTimestamp(query.timestamp)) {
     return sendError(res, 400, "Timestamp outside allowed window (90s).");
   }
-
-  if (!query.code) return sendError(res, 400, "Missing authorization code.");
 
   const clearCookie = `${STATE_COOKIE}=; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=0`;
 
